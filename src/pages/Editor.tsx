@@ -1,6 +1,14 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { i18n, type Lang } from '../i18n';
+import Select from '../components/Select';
+import {
+  clearSavedResume,
+  exportResumeJson,
+  importResumeFile,
+  loadSavedResume,
+  saveResume,
+} from '../utils/resumeStorage';
 import '../index.css';
 
 // types
@@ -144,47 +152,86 @@ export default function Editor({ lang, setLang }: EditorProps) {
       ];
 
   const [currentStep, setCurrentStep] = useState(0);
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const pdfInputRef = useRef<HTMLInputElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   // Helper component for Year/Month selection
   const YearMonthSelector = ({ value, onChange, disabled }: { value: string, onChange: (v: string) => void, disabled?: boolean }) => {
     const currentYear = new Date().getFullYear();
-    const years = Array.from({length: 100}, (_, i) => currentYear + 10 - i);
-    const months = Array.from({length: 12}, (_, i) => i + 1);
-    
+    const years = Array.from({ length: 100 }, (_, i) => currentYear + 10 - i);
+    const months = Array.from({ length: 12 }, (_, i) => i + 1);
+
     const [year, month] = value ? value.split('-') : ['', ''];
 
-    const handleYearChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-      const newYear = e.target.value;
+    const yearOptions = [
+      { value: '', label: t.select_year },
+      ...years.map((y) => ({ value: String(y), label: `${y}${t.basic_y}` })),
+    ];
+
+    const monthOptions = [
+      { value: '', label: t.select_month },
+      ...months.map((m) => ({ value: String(m), label: `${m}${t.basic_m}` })),
+    ];
+
+    const handleYearChange = (newYear: string) => {
       if (newYear && month) onChange(`${newYear}-${month.padStart(2, '0')}`);
       else if (newYear) onChange(`${newYear}-01`);
       else onChange('');
     };
 
-    const handleMonthChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-      const newMonth = e.target.value;
+    const handleMonthChange = (newMonth: string) => {
       if (year && newMonth) onChange(`${year}-${newMonth.padStart(2, '0')}`);
       else if (newMonth) onChange(`${currentYear}-${newMonth.padStart(2, '0')}`);
       else if (!newMonth && !year) onChange('');
     };
 
     return (
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <select className="card-input" style={{ flex: 1 }} value={year} onChange={handleYearChange} disabled={disabled}>
-          <option value="">{t.select_year}</option>
-          {years.map(y => <option key={y} value={y}>{y}{t.basic_y}</option>)}
-        </select>
-        <select className="card-input" style={{ flex: 1 }} value={month ? parseInt(month).toString() : ''} onChange={handleMonthChange} disabled={disabled}>
-          <option value="">{t.select_month}</option>
-          {months.map(m => <option key={m} value={m}>{m}{t.basic_m}</option>)}
-        </select>
+      <div style={{ display: 'flex', gap: '6px' }}>
+        <div style={{ flex: 1 }}>
+          <Select
+            variant="card"
+            value={year}
+            options={yearOptions}
+            placeholder={t.select_year}
+            disabled={disabled}
+            onChange={handleYearChange}
+          />
+        </div>
+        <div style={{ flex: 1 }}>
+          <Select
+            variant="card"
+            value={month ? parseInt(month).toString() : ''}
+            options={monthOptions}
+            placeholder={t.select_month}
+            disabled={disabled}
+            onChange={handleMonthChange}
+          />
+        </div>
       </div>
     );
   };
 
-  const [data, setData] = useState<ResumeData>(defaultData);
+  const ChevronIcon = ({ open }: { open: boolean }) => (
+    <span className={`chevron ${open ? 'open' : ''}`}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </span>
+  );
+
+  const TrashIcon = () => (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M19 6l-1 14H6L5 6" />
+    </svg>
+  );
+
+  const [data, setData] = useState<ResumeData>(() => loadSavedResume(defaultData));
+
+  useEffect(() => {
+    saveResume(data);
+  }, [data]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
@@ -267,151 +314,51 @@ export default function Editor({ lang, setLang }: EditorProps) {
     reader.readAsDataURL(file);
   };
 
-  const parseYearMonth = (str: string) => {
-    if (!str) return { year: '', month: '' };
-    const match = str.match(/(\d{4})[年\-\/]\s*(\d{1,2})(月)?/);
-    if (match) {
-      return { year: match[1], month: match[2] };
-    }
-    return { year: '', month: '' };
-  };
-
-  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const formData = new FormData();
-    formData.append('pdf', file);
-
     try {
-      const response = await fetch('/api/resume/parse', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error(await response.text());
+      let parsedData = (await importResumeFile(file)) as Record<string, unknown>;
+      if (parsedData && typeof parsedData === 'object' && 'rawData' in parsedData && parsedData.rawData) {
+        parsedData = parsedData.rawData as Record<string, unknown>;
       }
 
-      let parsedData = await response.json();
-      if (parsedData.rawData) {
-        parsedData = parsedData.rawData;
-      }
-      
-      // Ensure all lists exist
-      parsedData.educations = parsedData.educations || [];
-      parsedData.workHistories = parsedData.workHistories || [];
-      parsedData.licenses = parsedData.licenses || [];
-      
-      setData(parsedData);
-      alert('PDF解析成功！(PDF parsing successful)');
+      const nextData: ResumeData = {
+        ...defaultData,
+        ...(parsedData as Partial<ResumeData>),
+        educations: Array.isArray(parsedData?.educations) ? (parsedData.educations as EducationItem[]) : [],
+        workHistories: Array.isArray(parsedData?.workHistories) ? (parsedData.workHistories as WorkHistoryItem[]) : [],
+        licenses: Array.isArray(parsedData?.licenses) ? (parsedData.licenses as LicenseItem[]) : [],
+      };
+
+      setData(nextData);
+      alert(t.import_success);
     } catch (err) {
-      alert('解析失败 (Parse failed): ' + err);
+      alert(`${t.import_failed}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       e.target.value = '';
     }
   };
 
-  const handleDownload = async (type: 'pdf') => {
-    setIsGeneratingPdf(true);
+  const handleExportJson = () => {
+    const safeName = (data.nameKanji || 'resume').trim().replace(/\s+/g, '_');
+    exportResumeJson(data, `${safeName}.json`);
+  };
 
-    try {
-      const parsedEducations = data.educations
-        .filter(e => e.startYearMonth || e.school)
-        .flatMap(e => {
-          const startYM = parseYearMonth(e.startYearMonth);
-          const endYM = parseYearMonth(e.endYearMonth);
-          const items = [];
-          
-          if (startYM.year && e.school) {
-            items.push({ 
-              year: startYM.year, 
-              month: startYM.month, 
-              text: `${e.school}${e.faculty ? '　' + e.faculty : ''}${e.department ? '　' + e.department : ''}　入学` 
-            });
-          }
-          if (endYM.year && e.status) {
-            items.push({ 
-              year: endYM.year, 
-              month: endYM.month, 
-              text: `${e.school}${e.faculty ? '　' + e.faculty : ''}${e.department ? '　' + e.department : ''}　${e.status}` 
-            });
-          }
-          return items;
-        });
+  const handlePrintPdf = () => {
+    const originalTitle = document.title;
+    const safeName = (data.nameKanji || 'resume').trim().replace(/\s+/g, '_');
+    const prefix = templateId === 'cv' ? 'cv' : 'rirekisho';
+    document.title = `${prefix}_${safeName}`;
 
-      const parsedWorkHistories = data.workHistories
-        .filter(w => w.startYearMonth || w.company)
-        .flatMap(w => {
-          const startYM = parseYearMonth(w.startYearMonth);
-          const endYM = parseYearMonth(w.endYearMonth);
-          const items = [];
-          
-          if (startYM.year && w.company) {
-            items.push({ 
-              year: startYM.year, 
-              month: startYM.month, 
-              text: `${w.company}` + (w.position ? `　${w.position}` : '') + `　入社`
-            });
-          }
-          if (w.additionalInfo) {
-            items.push({ year: '', month: '', text: w.additionalInfo });
-          }
-          if (w.isCurrent) {
-            items.push({ year: '', month: '', text: '現在に至る' });
-          } else if (endYM.year) {
-            items.push({ 
-              year: endYM.year, 
-              month: endYM.month, 
-              text: `${w.company}` + (w.leaveReason ? `　${w.leaveReason}` : '') + `　退社`
-            });
-          }
-          return items;
-        });
-
-      const combinedHistories = [
-        ...(parsedEducations.length > 0 ? [{ year: '', month: '', text: '学歴' }] : []),
-        ...parsedEducations,
-        ...(parsedWorkHistories.length > 0 ? [{ year: '', month: '', text: '職歴' }] : []),
-        ...parsedWorkHistories
-      ].filter(h => h.year || h.month || h.text);
-
-      const parsedLicenses = data.licenses
-        .filter(l => l.yearMonth && l.name)
-        .map(l => {
-          const [y, m] = l.yearMonth.split('-');
-          return { year: y, month: parseInt(m).toString(), text: l.name };
-        });
-
-      const payload = {
-        ...data,
-        templateId: templateId,
-        rawData: data,
-        histories: combinedHistories,
-        licenses: parsedLicenses
-      };
-
-      const response = await fetch(`/api/resume/${type}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      if (!response.ok) throw new Error(`Server returned ${response.status}`);
-
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `resume.${type}`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
-      alert(`Error generating ${type}: ` + err);
-    } finally {
-      setIsGeneratingPdf(false);
-    }
+    const restoreTitle = () => {
+      document.title = originalTitle;
+      window.removeEventListener('afterprint', restoreTitle);
+    };
+    window.addEventListener('afterprint', restoreTitle);
+    window.print();
+    setTimeout(restoreTitle, 1000);
   };
 
   const renderStepContent = () => {
@@ -506,11 +453,15 @@ export default function Editor({ lang, setLang }: EditorProps) {
                 </div>
                 <div style={{ flex: 1 }}>
                   <label className="form-label">{t.basic_gender}</label>
-                  <select className="form-input" name="gender" value={data.gender} onChange={handleInputChange}>
-                    <option value="男">{t.gender_m}</option>
-                    <option value="女">{t.gender_f}</option>
-                    <option value="その他">{t.gender_o}</option>
-                  </select>
+                  <Select
+                    value={data.gender}
+                    options={[
+                      { value: '男', label: t.gender_m },
+                      { value: '女', label: t.gender_f },
+                      { value: 'その他', label: t.gender_o },
+                    ]}
+                    onChange={(val) => setData((prev) => ({ ...prev, gender: val }))}
+                  />
                 </div>
                 <div style={{ flex: 1 }}>
                   <label className="form-label">{t.basic_nat}</label>
@@ -576,52 +527,60 @@ export default function Editor({ lang, setLang }: EditorProps) {
                   </div>
                   <div className="education-actions">
                     <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleListChange('educations', index, 'isExpanded', !item.isExpanded); }}>
-                      {item.isExpanded ? '▲' : '▼'}
+                      <ChevronIcon open={item.isExpanded} />
                     </button>
                     <button type="button" className="icon-btn delete" onClick={(e) => { e.stopPropagation(); removeListItem('educations', index); }}>
-                      🗑️
+                      <TrashIcon />
                     </button>
                   </div>
                 </div>
 
-                {item.isExpanded && (
-                  <div className="education-body">
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label className="form-label">{t.edu_start}</label>
-                        <YearMonthSelector value={item.startYearMonth} onChange={(v) => handleListChange('educations', index, 'startYearMonth', v)} />
-                      </div>
-                      <div className="form-group">
-                        <label className="form-label">{t.edu_end}</label>
-                        <YearMonthSelector value={item.endYearMonth} onChange={(v) => handleListChange('educations', index, 'endYearMonth', v)} />
+                <div className={`accordion-collapse ${item.isExpanded ? 'open' : ''}`}>
+                  <div className="accordion-inner">
+                    <div className="education-body">
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="form-label">{t.edu_start}</label>
+                          <YearMonthSelector value={item.startYearMonth} onChange={(v) => handleListChange('educations', index, 'startYearMonth', v)} />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">{t.edu_end}</label>
+                          <YearMonthSelector value={item.endYearMonth} onChange={(v) => handleListChange('educations', index, 'endYearMonth', v)} />
+                        </div>
                       </div>
                       <div className="form-group">
                         <label className="form-label">{t.edu_status}</label>
-                        <select className="card-input" value={item.status} onChange={(e) => handleListChange('educations', index, 'status', e.target.value)}>
-                          <option value="">{t.edu_status_select}</option>
-                          <option value="卒業">{t.edu_status_grad}</option>
-                          <option value="卒業見込み">{t.edu_status_exp}</option>
-                          <option value="中退">{t.edu_status_drop}</option>
-                          <option value="修了">{t.edu_status_comp}</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{t.edu_school}</label>
-                      <input className="card-input" placeholder={t.edu_school_ph} value={item.school} onChange={(e) => handleListChange('educations', index, 'school', e.target.value)} />
-                    </div>
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label className="form-label">{t.edu_faculty}</label>
-                        <input className="card-input" placeholder={t.edu_faculty_ph} value={item.faculty} onChange={(e) => handleListChange('educations', index, 'faculty', e.target.value)} />
+                        <Select
+                          variant="card"
+                          value={item.status}
+                          placeholder={t.edu_status_select}
+                          options={[
+                            { value: '', label: t.edu_status_select },
+                            { value: '卒業', label: t.edu_status_grad },
+                            { value: '卒業見込み', label: t.edu_status_exp },
+                            { value: '中退', label: t.edu_status_drop },
+                            { value: '修了', label: t.edu_status_comp },
+                          ]}
+                          onChange={(val) => handleListChange('educations', index, 'status', val)}
+                        />
                       </div>
                       <div className="form-group">
-                        <label className="form-label">{t.edu_dept}</label>
-                        <input className="card-input" placeholder={t.edu_dept_ph} value={item.department} onChange={(e) => handleListChange('educations', index, 'department', e.target.value)} />
+                        <label className="form-label">{t.edu_school}</label>
+                        <input className="card-input" placeholder={t.edu_school_ph} value={item.school} onChange={(e) => handleListChange('educations', index, 'school', e.target.value)} />
+                      </div>
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="form-label">{t.edu_faculty}</label>
+                          <input className="card-input" placeholder={t.edu_faculty_ph} value={item.faculty} onChange={(e) => handleListChange('educations', index, 'faculty', e.target.value)} />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">{t.edu_dept}</label>
+                          <input className="card-input" placeholder={t.edu_dept_ph} value={item.department} onChange={(e) => handleListChange('educations', index, 'department', e.target.value)} />
+                        </div>
                       </div>
                     </div>
                   </div>
-                )}
+                </div>
               </div>
             ))}
             <button type="button" className="add-link-btn" onClick={addEducationItem}>{t.edu_add}</button>
@@ -643,55 +602,64 @@ export default function Editor({ lang, setLang }: EditorProps) {
                   </div>
                   <div className="education-actions">
                     <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleListChange('workHistories', index, 'isExpanded', !item.isExpanded); }}>
-                      {item.isExpanded ? '▲' : '▼'}
+                      <ChevronIcon open={item.isExpanded} />
                     </button>
                     <button type="button" className="icon-btn delete" onClick={(e) => { e.stopPropagation(); removeListItem('workHistories', index); }}>
-                      🗑️
+                      <TrashIcon />
                     </button>
                   </div>
                 </div>
 
-                {item.isExpanded && (
-                  <div className="education-body">
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label className="form-label">{t.work_start}</label>
-                        <YearMonthSelector value={item.startYearMonth} onChange={(v) => handleListChange('workHistories', index, 'startYearMonth', v)} />
+                <div className={`accordion-collapse ${item.isExpanded ? 'open' : ''}`}>
+                  <div className="accordion-inner">
+                    <div className="education-body">
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="form-label">{t.work_start}</label>
+                          <YearMonthSelector value={item.startYearMonth} onChange={(v) => handleListChange('workHistories', index, 'startYearMonth', v)} />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">{t.work_end}</label>
+                          <YearMonthSelector value={item.endYearMonth} disabled={item.isCurrent} onChange={(v) => handleListChange('workHistories', index, 'endYearMonth', v)} />
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', fontSize: '12px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={item.isCurrent} onChange={(e) => handleListChange('workHistories', index, 'isCurrent', e.target.checked)} />
+                            {t.work_current}
+                          </label>
+                        </div>
                       </div>
                       <div className="form-group">
-                        <label className="form-label">{t.work_end}</label>
-                        <YearMonthSelector value={item.endYearMonth} disabled={item.isCurrent} onChange={(v) => handleListChange('workHistories', index, 'endYearMonth', v)} />
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem', fontSize: '0.9rem' }}>
-                          <input type="checkbox" checked={item.isCurrent} onChange={(e) => handleListChange('workHistories', index, 'isCurrent', e.target.checked)} />
-                          {t.work_current}
-                        </label>
+                        <label className="form-label">{t.work_company}</label>
+                        <input className="card-input" placeholder={t.work_company_ph} value={item.company} onChange={(e) => handleListChange('workHistories', index, 'company', e.target.value)} />
                       </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{t.work_company}</label>
-                      <input className="card-input" placeholder={t.work_company_ph} value={item.company} onChange={(e) => handleListChange('workHistories', index, 'company', e.target.value)} />
-                    </div>
-                    <div className="form-row">
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="form-label">{t.work_position}</label>
+                          <input className="card-input" placeholder={t.work_position_ph} value={item.position} onChange={(e) => handleListChange('workHistories', index, 'position', e.target.value)} />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">{t.work_leave}</label>
+                          <Select
+                            variant="card"
+                            value={item.leaveReason}
+                            disabled={item.isCurrent}
+                            placeholder={t.work_leave_select}
+                            options={[
+                              { value: '', label: t.work_leave_select },
+                              { value: '一身上の都合により退社', label: t.work_leave_1 },
+                              { value: '会社都合により退社', label: t.work_leave_2 },
+                              { value: '契約期間満了につき退社', label: t.work_leave_3 },
+                            ]}
+                            onChange={(val) => handleListChange('workHistories', index, 'leaveReason', val)}
+                          />
+                        </div>
+                      </div>
                       <div className="form-group">
-                        <label className="form-label">{t.work_position}</label>
-                        <input className="card-input" placeholder={t.work_position_ph} value={item.position} onChange={(e) => handleListChange('workHistories', index, 'position', e.target.value)} />
+                        <label className="form-label">{t.work_add_info}</label>
+                        <textarea className="card-input" style={{ minHeight: '88px' }} value={item.additionalInfo} onChange={(e) => handleListChange('workHistories', index, 'additionalInfo', e.target.value)} />
                       </div>
-                      <div className="form-group">
-                        <label className="form-label">{t.work_leave}</label>
-                        <select className="card-input" value={item.leaveReason} disabled={item.isCurrent} onChange={(e) => handleListChange('workHistories', index, 'leaveReason', e.target.value)}>
-                          <option value="">{t.work_leave_select}</option>
-                          <option value="一身上の都合により退社">{t.work_leave_1}</option>
-                          <option value="会社都合により退社">{t.work_leave_2}</option>
-                          <option value="契約期間満了につき退社">{t.work_leave_3}</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{t.work_add_info}</label>
-                      <textarea className="card-input" style={{ minHeight: '100px' }} value={item.additionalInfo} onChange={(e) => handleListChange('workHistories', index, 'additionalInfo', e.target.value)} />
                     </div>
                   </div>
-                )}
+                </div>
               </div>
             ))}
             <button type="button" className="add-link-btn" onClick={addWorkHistoryItem}>{t.work_add}</button>
@@ -713,28 +681,30 @@ export default function Editor({ lang, setLang }: EditorProps) {
                   </div>
                   <div className="education-actions">
                     <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); handleListChange('licenses', index, 'isExpanded', !item.isExpanded); }}>
-                      {item.isExpanded ? '▲' : '▼'}
+                      <ChevronIcon open={item.isExpanded} />
                     </button>
                     <button type="button" className="icon-btn delete" onClick={(e) => { e.stopPropagation(); removeListItem('licenses', index); }}>
-                      🗑️
+                      <TrashIcon />
                     </button>
                   </div>
                 </div>
 
-                {item.isExpanded && (
-                  <div className="education-body">
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label className="form-label">{t.lic_date}</label>
-                        <YearMonthSelector value={item.yearMonth} onChange={(v) => handleListChange('licenses', index, 'yearMonth', v)} />
-                      </div>
-                      <div className="form-group">
-                        <label className="form-label">{t.lic_name}</label>
-                        <input className="card-input" placeholder={t.lic_name_ph} value={item.name} onChange={(e) => handleListChange('licenses', index, 'name', e.target.value)} />
+                <div className={`accordion-collapse ${item.isExpanded ? 'open' : ''}`}>
+                  <div className="accordion-inner">
+                    <div className="education-body">
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="form-label">{t.lic_date}</label>
+                          <YearMonthSelector value={item.yearMonth} onChange={(v) => handleListChange('licenses', index, 'yearMonth', v)} />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">{t.lic_name}</label>
+                          <input className="card-input" placeholder={t.lic_name_ph} value={item.name} onChange={(e) => handleListChange('licenses', index, 'name', e.target.value)} />
+                        </div>
                       </div>
                     </div>
                   </div>
-                )}
+                </div>
               </div>
             ))}
             <button type="button" className="add-link-btn" onClick={addLicenseItem}>{t.lic_add}</button>
@@ -755,26 +725,24 @@ export default function Editor({ lang, setLang }: EditorProps) {
               />
             </div>
             
-            <div style={{ marginTop: '2rem' }}>
-              <h3 style={{ fontSize: '1rem', marginBottom: '0.5rem' }}>{t.mot_tpl_title}</h3>
-              <p style={{ fontSize: '0.9rem', color: '#64748b', marginBottom: '1rem' }}>{t.mot_tpl_desc}</p>
+            <div style={{ marginTop: '18px' }}>
+              <h3 style={{ fontSize: '12.5px', fontWeight: 600, marginBottom: '2px', color: 'var(--text-main)' }}>{t.mot_tpl_title}</h3>
+              <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginBottom: '10px' }}>{t.mot_tpl_desc}</p>
               
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div 
                   className="template-card" 
                   onClick={() => setData(prev => ({ ...prev, motivation: prev.motivation + (prev.motivation ? '\n\n' : '') + '前職ではX年間にわたってXX業務に携わってきました。貴社のXXについては以前から興味を感じており、XXな部分に大変魅力を感じます。今までの経験を活かしながら、さらにXXなどのスキルを身につけ、貴社におけるXX業務に貢献したいと考えております。' }))}
-                  style={{ border: '1px solid #e2e8f0', borderRadius: '8px', padding: '1rem', cursor: 'pointer', background: '#fff' }}
                 >
-                  <h4 style={{ color: '#0ea5e9', fontSize: '0.95rem', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><span>+</span> {t.mot_tpl_1_title}</h4>
-                  <p style={{ fontSize: '0.85rem', color: '#475569', lineHeight: '1.5' }}>前職ではX年間にわたってXX業務に携わってきました。貴社のXXについては以前から興味を感じており、XXな部分に大変魅力を感じます。今までの経験を活かしながら、さらにXXなどのスキルを身につけ、貴社におけるXX業務に貢献...</p>
+                  <h4 style={{ color: 'var(--accent)', fontSize: '12px', fontWeight: 600, marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}><span>+</span> {t.mot_tpl_1_title}</h4>
+                  <p style={{ fontSize: '11px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>前職ではX年間にわたってXX業務に携わってきました。貴社のXXについては以前から興味を感じており、XXな部分に大変魅力を感じます。今までの経験を活かしながら、さらにXXなどのスキルを身につけ、貴社におけるXX業務に貢献...</p>
                 </div>
                 <div 
                   className="template-card" 
                   onClick={() => setData(prev => ({ ...prev, motivation: prev.motivation + (prev.motivation ? '\n\n' : '') + '貴社が取り組まれているXX事業に関心があり、応募いたしました。特にXXな点に非常に魅力を感じています。これまでの私の経験を最大限活用しつつ、ぜひ貴社の一員としてその成長に関わりたいと考えております。' }))}
-                  style={{ border: '1px solid #e2e8f0', borderRadius: '8px', padding: '1rem', cursor: 'pointer', background: '#fff' }}
                 >
-                  <h4 style={{ color: '#0ea5e9', fontSize: '0.95rem', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><span>+</span> {t.mot_tpl_2_title}</h4>
-                  <p style={{ fontSize: '0.85rem', color: '#475569', lineHeight: '1.5' }}>貴社が取り組まれているXX事業に関心があり、応募いたしました。特にXXな点に非常に魅力を感じています。これまでの私の経験を最大限活用しつつ、ぜひ貴社の一員としてその成長に関わりたいと考えております。</p>
+                  <h4 style={{ color: 'var(--accent)', fontSize: '12px', fontWeight: 600, marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}><span>+</span> {t.mot_tpl_2_title}</h4>
+                  <p style={{ fontSize: '11px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>貴社が取り組まれているXX事業に関心があり、応募いたしました。特にXXな点に非常に魅力を感じています。これまでの私の経験を最大限活用しつつ、ぜひ貴社の一員としてその成長に関わりたいと考えております。</p>
                 </div>
               </div>
             </div>
@@ -796,8 +764,8 @@ export default function Editor({ lang, setLang }: EditorProps) {
               />
             </div>
 
-            <div style={{ marginTop: '2rem', paddingTop: '1rem', borderTop: '1px solid #e2e8f0' }}>
-              <h3 style={{ fontSize: '1rem', marginBottom: '1rem' }}>{t.req_other}</h3>
+            <div style={{ marginTop: '18px', paddingTop: '14px', borderTop: '1px solid var(--border)' }}>
+              <h3 style={{ fontSize: '12.5px', fontWeight: 600, marginBottom: '10px', color: 'var(--text-main)' }}>{t.req_other}</h3>
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">{t.req_commute}</label>
@@ -881,56 +849,78 @@ export default function Editor({ lang, setLang }: EditorProps) {
     <div className="layout-container">
       {/* LEFT PANEL: Form */}
       <div className="left-panel">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem', borderBottom: '1px solid #e2e8f0' }}>
-          <button 
-            onClick={() => navigate('/')} 
-            className="btn btn-secondary"
-            style={{ padding: '0.4rem 0.8rem', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+        <div className="editor-topbar">
+          <button
+            onClick={() => navigate('/')}
+            className="btn btn-secondary btn-sm"
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-            返回
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            {t.btn_home}
           </button>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <input 
-              type="file" 
-              accept="application/pdf" 
-              style={{ display: 'none' }} 
-              ref={pdfInputRef} 
-              onChange={handlePdfUpload} 
+          <div className="editor-toolbar-actions">
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              ref={importInputRef}
+              onChange={handleImportFile}
             />
-            <button 
-              onClick={() => pdfInputRef.current?.click()} 
-              className="btn btn-secondary"
-              style={{ padding: '0.4rem 0.8rem', fontSize: '14px', background: '#e0f2fe', color: '#0284c7', borderColor: '#bae6fd' }}
+            <button
+              onClick={() => importInputRef.current?.click()}
+              className="btn btn-accent btn-sm"
             >
-              📥 Import PDF
+              {t.btn_import}
             </button>
-            <button 
+            <button
+              onClick={handleExportJson}
+              className="btn btn-secondary btn-sm"
+            >
+              {t.btn_export_json}
+            </button>
+            <button
+              onClick={handlePrintPdf}
+              className="btn btn-primary btn-sm"
+            >
+              {t.btn_export_pdf}
+            </button>
+            <button
               onClick={() => {
-                if (confirm('Are you sure you want to clear all data?')) {
+                if (confirm(t.clear_confirm)) {
+                  clearSavedResume();
                   setData(defaultData);
                   setCurrentStep(0);
                 }
-              }} 
-              className="btn btn-secondary"
-              style={{ padding: '0.4rem 0.8rem', fontSize: '14px', background: '#fee2e2', color: '#ef4444', borderColor: '#fecaca' }}
+              }}
+              className="btn btn-danger btn-sm"
             >
-              🗑️ Clear
+              {t.btn_clear}
             </button>
-            <select className="form-input" style={{ width: 'auto', padding: '0.5rem' }} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
-              <option value="zh">中文</option>
-              <option value="ja">日本語</option>
-              <option value="en">English</option>
-            </select>
+            <Select
+              compact
+              align="right"
+              value={lang}
+              options={[
+                { value: 'zh', label: '中文' },
+                { value: 'ja', label: '日本語' },
+                { value: 'en', label: 'English' },
+              ]}
+              onChange={(val) => setLang(val as Lang)}
+            />
           </div>
         </div>
         <div className="stepper-container">
           <div className="stepper">
+            <div className="stepper-track">
+              <div
+                className="stepper-progress"
+                style={{ width: `${STEPS.length > 1 ? (currentStep / (STEPS.length - 1)) * 100 : 100}%` }}
+              />
+            </div>
             {STEPS.map((step, idx) => {
               let stateClass = '';
               if (idx === currentStep) stateClass = 'active';
               else if (idx < currentStep) stateClass = 'completed';
-              
+
               return (
                 <div key={idx} className={`step ${stateClass}`} onClick={() => setCurrentStep(idx)}>
                   <div className="step-circle">{idx < currentStep ? '✓' : idx + 1}</div>
@@ -942,20 +932,25 @@ export default function Editor({ lang, setLang }: EditorProps) {
         </div>
 
         <div className="form-content">
-          {renderStepContent()}
+          <div key={`${templateId}-${currentStep}`} className="step-transition">
+            {renderStepContent()}
+          </div>
         </div>
 
         <div className="form-actions">
           {currentStep > 0 ? (
             <button className="btn btn-secondary" onClick={() => setCurrentStep(s => s - 1)}>{t.btn_back}</button>
           ) : <div></div>}
-          
+
           {currentStep < STEPS.length - 1 ? (
             <button className="btn btn-primary" onClick={() => setCurrentStep(s => s + 1)}>{t.btn_next}: {STEPS[currentStep + 1]}</button>
           ) : (
-            <div style={{display:'flex', gap: '1rem'}}>
-              <button className="btn btn-primary" onClick={() => handleDownload('pdf')} disabled={isGeneratingPdf}>
-                 {isGeneratingPdf ? '...' : t.btn_finish_pdf}
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button className="btn btn-secondary" onClick={handleExportJson}>
+                {t.btn_export_json}
+              </button>
+              <button className="btn btn-primary" onClick={handlePrintPdf}>
+                {t.btn_finish_pdf}
               </button>
             </div>
           )}
@@ -963,7 +958,8 @@ export default function Editor({ lang, setLang }: EditorProps) {
       </div>
 
       {/* RIGHT PANEL: Live Preview */}
-      <div className="right-panel" style={{ background: '#f1f5f9', overflowY: 'auto' }}>
+      <div className="right-panel">
+        <div key={templateId} className="preview-animate">
         {templateId === 'cv' ? (
           // CV PREVIEW
           <div style={{ fontFamily: "'Inter', 'Noto Sans JP', 'Hiragino Sans', 'Meiryo', sans-serif", color: '#475569' }}>
@@ -1043,8 +1039,8 @@ export default function Editor({ lang, setLang }: EditorProps) {
                     </td>
                     <td style={{ border: '1px solid #cbd5e1', padding: '12px 8px', textAlign: 'center', whiteSpace: 'nowrap' }}>
                       <span style={{ fontSize: '10px', color: '#94a3b8', display: 'block', textAlign: 'center', marginTop: '-6px', marginBottom: '4px' }}>性別</span>
-                      {data.gender === '男' ? <><span style={{border: '1px solid transparent', padding: '2px'}}>男</span> &nbsp; 女</> : 
-                       data.gender === '女' ? <>男 &nbsp; <span style={{border: '1px solid transparent', padding: '2px'}}>女</span></> : 
+                      {data.gender === '男' ? <><span style={{ display: 'inline-block', border: '1px solid #475569', borderRadius: '50%', padding: '2px 6px' }}>男</span> &nbsp; 女</> : 
+                       data.gender === '女' ? <>男 &nbsp; <span style={{ display: 'inline-block', border: '1px solid #475569', borderRadius: '50%', padding: '2px 6px' }}>女</span></> : 
                        <>男 &nbsp; 女</>}
                     </td>
                   </tr>
@@ -1144,15 +1140,13 @@ export default function Editor({ lang, setLang }: EditorProps) {
                   <tr>
                     <td style={{ border: '1px solid #cbd5e1', borderLeft: 'none', borderTop: 'none', padding: '12px', width: '17.5%', verticalAlign: 'top', textAlign: 'center' }}>
                       <span style={{ fontSize: '11px', color: '#94a3b8', display: 'block', textAlign: 'left', marginBottom: '12px' }}>配偶者</span>
-                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: '1px solid transparent', margin: '0 4px' }}>有</span>
-                      &nbsp;&nbsp;
-                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: '1px solid transparent', margin: '0 4px' }}>無</span>
+                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: data.spouse ? '1px solid #475569' : '1px solid transparent', borderRadius: '50%', margin: '0 4px' }}>有</span>
+                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: !data.spouse ? '1px solid #475569' : '1px solid transparent', borderRadius: '50%', margin: '0 4px' }}>無</span>
                     </td>
                     <td style={{ border: '1px solid #cbd5e1', borderLeft: 'none', borderTop: 'none', padding: '12px', width: '17.5%', verticalAlign: 'top', textAlign: 'center' }}>
                       <span style={{ fontSize: '11px', color: '#94a3b8', display: 'block', textAlign: 'left', marginBottom: '12px' }}>配偶者の扶養義務</span>
-                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: '1px solid transparent', margin: '0 4px' }}>有</span>
-                      &nbsp;&nbsp;
-                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: '1px solid transparent', margin: '0 4px' }}>無</span>
+                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: data.spouseSupport ? '1px solid #475569' : '1px solid transparent', borderRadius: '50%', margin: '0 4px' }}>有</span>
+                      <span style={{ display: 'inline-block', width: '28px', height: '28px', lineHeight: '28px', textAlign: 'center', border: !data.spouseSupport ? '1px solid #475569' : '1px solid transparent', borderRadius: '50%', margin: '0 4px' }}>無</span>
                     </td>
                   </tr>
                 </tbody>
@@ -1343,6 +1337,7 @@ export default function Editor({ lang, setLang }: EditorProps) {
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

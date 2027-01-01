@@ -1,27 +1,25 @@
-# jpCV (Japanese Resume Generator)
+# jpCV
 
-jpCV is a web application that helps you easily generate and export Japanese-style resumes (履歴書 - Rirekisho) and Curriculum Vitae (CV) directly to a PDF format.
+A pure-frontend Japanese resume generator for creating and printing **履歴書 (Rirekisho)** and **職務経歴書 (CV)** directly in the browser.
 
-## How to Run
+All editing, storage, and export happen locally on your device — no backend, no account, and no data uploaded anywhere.
 
-1. **Build:**
-   ```bash
-   make build
-   ```
-   *(Alternatively: `docker build -t jpcv -f Dockerfile .`)*
+## Getting Started
 
-2. **Run:**
-   ```bash
-   make run
-   ```
-   *(Alternatively: `docker run -d -p 8080:8080 --name jpcv jpcv`)*
+```bash
+bun install
+bun run dev
+```
 
-3. **Access the App:**
-   Open your browser and navigate to:
-   [http://localhost:8080](http://localhost:8080)
+## Build & Deploy
 
-4. **Stop:**
-   ```bash
-   make stop
-   ```
-   *(Alternatively: `docker stop jpcv && docker rm jpcv`)*
+```bash
+bun run build
+bun run preview
+```
+
+Deploy the generated `dist/` directory to any static hosting service (Cloudflare Pages, Vercel, GitHub Pages, Netlify, etc.).
+
+## License
+
+Licensed under the [MIT License](LICENSE).

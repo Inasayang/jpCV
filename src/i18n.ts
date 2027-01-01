@@ -27,8 +27,16 @@ export const i18n = {
     // Buttons
     btn_back: '戻る',
     btn_next: '次へ',
-    btn_finish_pdf: '完了 (PDF保存)',
+    btn_home: '戻る',
+    btn_finish_pdf: 'PDF印刷 / 保存',
     btn_finish_word: '完了 (Word保存)',
+    btn_export_json: 'JSON保存',
+    btn_export_pdf: 'PDF保存',
+    btn_import: 'JSON読込',
+    btn_clear: 'クリア',
+    import_success: 'データの読み込みに成功しました。',
+    import_failed: '読み込みに失敗しました',
+    clear_confirm: 'すべての入力内容を消去しますか？',
 
     // Common Select
     select_year: '年を選択',
@@ -144,8 +152,16 @@ export const i18n = {
     // Buttons
     btn_back: '上一步',
     btn_next: '下一步',
-    btn_finish_pdf: '完成 (保存为PDF)',
+    btn_home: '返回',
+    btn_finish_pdf: '打印 / 保存为 PDF',
     btn_finish_word: '完成 (保存为Word)',
+    btn_export_json: '导出 JSON',
+    btn_export_pdf: '导出 PDF',
+    btn_import: '导入 JSON',
+    btn_clear: '清空',
+    import_success: '导入成功！',
+    import_failed: '导入失败',
+    clear_confirm: '确定要清空所有已填写的数据吗？',
 
     // Common Select
     select_year: '选择年份',
@@ -261,8 +277,16 @@ export const i18n = {
     // Buttons
     btn_back: 'Back',
     btn_next: 'Next',
-    btn_finish_pdf: 'Export PDF',
+    btn_home: 'Back',
+    btn_finish_pdf: 'Print / Save PDF',
     btn_finish_word: 'Export Word',
+    btn_export_json: 'Export JSON',
+    btn_export_pdf: 'Export PDF',
+    btn_import: 'Import JSON',
+    btn_clear: 'Clear',
+    import_success: 'Import successful!',
+    import_failed: 'Import failed',
+    clear_confirm: 'Are you sure you want to clear all data?',
 
     // Common Select
     select_year: 'Select Year',
